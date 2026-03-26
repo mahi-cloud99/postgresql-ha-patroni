@@ -1,0 +1,108 @@
+networks:
+  patroni_net:
+    driver: bridge
+
+volumes:
+  pg_node1_data:
+  pg_node2_data:
+  pg_node3_data:
+  etcd_data:
+
+services:
+
+  etcd:
+    build:
+      context: ./etcd
+    container_name: etcd
+    command:
+      - etcd
+      - --name=etcd
+      - --initial-advertise-peer-urls=http://etcd:2380
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --advertise-client-urls=http://etcd:2379
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --initial-cluster=etcd=http://etcd:2380
+      - --initial-cluster-state=new
+      - --initial-cluster-token=patroni-cluster
+      - --data-dir=/etcd-data
+    volumes:
+      - etcd_data:/etcd-data
+    networks:
+      - patroni_net
+    ports:
+      - "2379:2379"
+    healthcheck:
+      test: ["CMD-SHELL", "etcdctl --endpoints=http://localhost:2379 endpoint health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  pg-node1:
+    build:
+      context: ./patroni
+    container_name: pg-node1
+    environment:
+      - NODE_NAME=pg-node1
+      - NODE_HOST=pg-node1
+    volumes:
+      - pg_node1_data:/var/lib/postgresql/data
+    networks:
+      - patroni_net
+    ports:
+      - "7432:5432"
+      - "8081:8008"
+    depends_on:
+      etcd:
+        condition: service_healthy
+
+  pg-node2:
+    build:
+      context: ./patroni
+    container_name: pg-node2
+    environment:
+      - NODE_NAME=pg-node2
+      - NODE_HOST=pg-node2
+    volumes:
+      - pg_node2_data:/var/lib/postgresql/data
+    networks:
+      - patroni_net
+    ports:
+      - "7433:5432"
+      - "8082:8008"
+    depends_on:
+      etcd:
+        condition: service_healthy
+
+  pg-node3:
+    build:
+      context: ./patroni
+    container_name: pg-node3
+    environment:
+      - NODE_NAME=pg-node3
+      - NODE_HOST=pg-node3
+    volumes:
+      - pg_node3_data:/var/lib/postgresql/data
+    networks:
+      - patroni_net
+    ports:
+      - "7434:5432"
+      - "8083:8008"
+    depends_on:
+      etcd:
+        condition: service_healthy
+
+  haproxy:
+    image: haproxy:2.8
+    container_name: haproxy-patroni
+    volumes:
+      - ./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    ports:
+      - "5000:5000"
+      - "5001:5001"
+      - "8404:8404"
+    networks:
+      - patroni_net
+    depends_on:
+      - pg-node1
+      - pg-node2
+      - pg-node3
